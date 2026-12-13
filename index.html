@@ -1,0 +1,591 @@
+<title>8-Puzzle Search Bench</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Unbounded:wght@600;800&family=Figtree:wght@400;500;600&family=DM+Mono:wght@400;500&display=swap">
+<style>
+  /* Layout: a toy puzzle tray as the centrepiece, a control rack beside it, and a lab report (comparison + theory) underneath. */
+  :root {
+    --bg: #eceef2;
+    --surface: #ffffff;
+    --ink: #14171c;
+    --muted: #5d6573;
+    --line: #d4d9e1;
+    --tray: #232832;
+    --tile: #f2bf2e;
+    --tile-ink: #1a1405;
+    --tile-edge: #c4931a;
+    --accent: #1f5fd1;
+    --ok: #1d8a57;
+    --bad: #c23a2e;
+    --font-display: "Unbounded", "Arial Black", system-ui, sans-serif;
+    --font-body: "Figtree", "Segoe UI", system-ui, sans-serif;
+    --font-mono: "DM Mono", ui-monospace, Menlo, monospace;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg: #101216; --surface: #181b21; --ink: #e6e9ee; --muted: #949cab; --line: #2a2f38;
+      --tray: #07080a; --tile: #f2bf2e; --tile-ink: #1a1405; --tile-edge: #a87b10;
+      --accent: #78a6ff; --ok: #4fcf8f; --bad: #ff7d70; color-scheme: dark;
+    }
+  }
+  :root[data-theme="dark"] {
+    --bg: #101216; --surface: #181b21; --ink: #e6e9ee; --muted: #949cab; --line: #2a2f38;
+    --tray: #07080a; --tile: #f2bf2e; --tile-ink: #1a1405; --tile-edge: #a87b10;
+    --accent: #78a6ff; --ok: #4fcf8f; --bad: #ff7d70; color-scheme: dark;
+  }
+
+  * { box-sizing: border-box; }
+  body { background: var(--bg); color: var(--ink); font: 16px/1.5 var(--font-body); padding: 32px 16px; }
+  .wrap { max-width: 1040px; margin: 0 auto; display: grid; gap: 30px; }
+
+  header { display: grid; gap: 8px; }
+  .eyebrow { font: 500 12px var(--font-mono); letter-spacing: .12em; text-transform: uppercase; color: var(--muted); }
+  h1 { margin: 0; font: 800 clamp(30px, 5.6vw, 54px)/1.02 var(--font-display); letter-spacing: -.03em; text-wrap: balance; }
+  h1 .chip { display: inline-grid; place-items: center; width: 1.15em; height: 1.15em; border-radius: .16em; background: var(--tile); color: var(--tile-ink); box-shadow: inset 0 -.08em 0 var(--tile-edge); margin-right: .12em; }
+  .lede { margin: 0; color: var(--muted); max-width: 62ch; }
+
+  .main { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 370px); gap: 30px; align-items: start; }
+  @media (max-width: 820px) { .main { grid-template-columns: minmax(0, 1fr); } }
+
+  .stage { display: grid; gap: 14px; justify-items: center; }
+  .status { width: 100%; max-width: 440px; font: 500 14px/1.45 var(--font-mono); padding: 9px 12px; min-height: 2.9em;
+    background: var(--surface); border: 1.5px solid var(--line); border-radius: 8px; }
+  .status.ok { border-color: var(--ok); color: var(--ok); }
+  .status.bad { border-color: var(--bad); color: var(--bad); }
+  .tray { width: min(100%, 440px); padding: 14px; background: var(--tray); border-radius: 18px;
+    box-shadow: inset 0 3px 0 rgba(255,255,255,.06), 0 10px 24px rgba(0,0,0,.18); }
+  .grid { position: relative; aspect-ratio: 1; max-width: 100%; --gap: 10px; }
+  .tile {
+    position: absolute; left: 0; top: 0; width: calc((100% - 2 * var(--gap)) / 3); aspect-ratio: 1;
+    display: grid; place-items: center; border: 0; padding: 0; cursor: pointer;
+    background: var(--tile); color: var(--tile-ink); border-radius: 12px;
+    box-shadow: inset 0 -6px 0 var(--tile-edge), inset 0 2px 0 rgba(255,255,255,.45);
+    font: 800 clamp(30px, 9vw, 58px)/1 var(--font-display);
+    transition: transform .2s cubic-bezier(.3,.7,.3,1);
+  }
+  .tile:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+  .tile .pip { position: absolute; right: 10%; bottom: 14%; width: 9%; aspect-ratio: 1; border-radius: 50%; background: var(--tile-ink); opacity: 0; transition: opacity .2s; }
+  .tile.home .pip { opacity: .55; }
+  .tile.movable:hover { filter: brightness(1.06); }
+  .tile:not(.movable) { cursor: default; }
+
+  .readout { width: 100%; max-width: 440px; display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+  .readout div { display: grid; background: var(--surface); border: 1.5px solid var(--line); border-radius: 8px; padding: 8px 10px; }
+  .readout strong { font: 500 20px var(--font-mono); font-variant-numeric: tabular-nums; }
+  .readout span { font-size: 12px; color: var(--muted); line-height: 1.25; }
+
+  .playback { width: 100%; max-width: 440px; display: grid; gap: 8px; }
+  .pbtns { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+  .moves { display: flex; flex-wrap: wrap; gap: 4px; font: 500 13px var(--font-mono); min-height: 26px; }
+  .moves span { padding: 2px 6px; border-radius: 4px; border: 1px solid var(--line); background: var(--surface); color: var(--muted); }
+  .moves span.done { color: var(--ink); }
+  .moves span.cur { background: var(--accent); border-color: var(--accent); color: var(--surface); }
+  .moves .none { border: 0; background: none; padding: 2px 0; font-family: var(--font-body); }
+
+  .rack { background: var(--surface); border: 1.5px solid var(--line); border-radius: 12px; display: grid; }
+  .rack section { padding: 16px 18px; display: grid; gap: 10px; }
+  .rack section + section { border-top: 1.5px solid var(--line); }
+  .rack h2 { margin: 0; font: 500 12px var(--font-mono); letter-spacing: .12em; text-transform: uppercase; color: var(--muted); }
+  .btn { font: 600 14px var(--font-body); color: var(--ink); background: var(--surface); border: 1.5px solid var(--line); border-radius: 8px; padding: 8px 8px; cursor: pointer; }
+  .btn:hover:not(:disabled) { border-color: var(--ink); }
+  .btn:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+  .btn.primary { background: var(--accent); border-color: var(--accent); color: var(--surface); }
+  .btn:disabled { opacity: .45; cursor: default; }
+  .row3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+  .custom { display: flex; gap: 6px; }
+  .custom input { flex: 1; min-width: 0; font: 15px var(--font-mono); padding: 8px 10px; border: 1.5px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--ink); }
+  .custom input:focus-visible { outline: 3px solid var(--accent); outline-offset: 1px; }
+  .hint { margin: 0; font-size: 13px; color: var(--muted); }
+  select { font: 15px var(--font-body); padding: 8px 10px; border: 1.5px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--ink); width: 100%; }
+  .stats { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px 12px; }
+  .stats div { display: grid; }
+  .stats strong { font: 500 19px var(--font-mono); font-variant-numeric: tabular-nums; }
+  .stats span { font-size: 12px; color: var(--muted); }
+
+  .lower { display: grid; gap: 30px; }
+  .lower h2 { margin: 0 0 10px; font: 800 22px var(--font-display); letter-spacing: -.02em; }
+  .cmp-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 10px; }
+  .cmp-head h2 { margin: 0; }
+  .tablewrap { overflow-x: auto; background: var(--surface); border: 1.5px solid var(--line); border-radius: 10px; }
+  table { border-collapse: collapse; width: 100%; font-size: 14px; }
+  th, td { padding: 9px 12px; text-align: left; border-bottom: 1px solid var(--line); white-space: nowrap; }
+  th { font: 500 11.5px var(--font-mono); letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+  td.num, th.num { text-align: right; }
+  td.num { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+  tr:last-child td { border-bottom: 0; }
+  .bar { display: inline-block; height: 8px; border-radius: 4px; background: var(--accent); vertical-align: middle; margin-right: 8px; opacity: .7; }
+  .yes { color: var(--ok); } .no { color: var(--bad); }
+  .note { margin: 10px 0 0; font-size: 14px; color: var(--muted); max-width: 80ch; }
+  .theory { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 24px; }
+  @media (max-width: 820px) { .theory { grid-template-columns: minmax(0, 1fr); } }
+  .theory h3 { margin: 0 0 6px; font: 600 17px var(--font-body); }
+  .theory p { margin: 0 0 8px; color: var(--muted); font-size: 15px; }
+  .theory code { font: 14px var(--font-mono); color: var(--ink); }
+
+  @media (prefers-reduced-motion: reduce) { .tile, .tile .pip { transition: none; } }
+</style>
+
+<div class="wrap">
+  <header>
+    <div class="eyebrow">State-space search · heuristics · A*</div>
+    <h1><span class="chip">8</span>-Puzzle Search Bench</h1>
+    <p class="lede">Slide the tiles into order yourself, or let a search algorithm find the moves. Compare blind search with A*, and see how much a good heuristic saves.</p>
+  </header>
+
+  <div class="main">
+    <div class="stage">
+      <div class="status" id="status" aria-live="polite"></div>
+      <div class="tray"><div class="grid" id="grid" role="group" aria-label="Puzzle board"></div></div>
+      <div class="readout">
+        <div><strong id="rG">0</strong><span>moves made, g(n)</span></div>
+        <div><strong id="rH1">0</strong><span>misplaced tiles, h₁</span></div>
+        <div><strong id="rH2">0</strong><span>Manhattan distance, h₂</span></div>
+        <div><strong id="rOpt">–</strong><span>optimal moves left</span></div>
+      </div>
+      <div class="playback">
+        <div class="pbtns">
+          <button class="btn" id="pFirst" type="button">⏮ Start</button>
+          <button class="btn" id="pPrev" type="button">◀ Back</button>
+          <button class="btn primary" id="pPlay" type="button">▶ Play</button>
+          <button class="btn" id="pNext" type="button">Next ▶</button>
+        </div>
+        <div class="moves" id="moves" aria-label="Solution moves"></div>
+      </div>
+    </div>
+
+    <aside class="rack">
+      <section>
+        <h2>Puzzle</h2>
+        <div class="row3">
+          <button class="btn" id="shEasy" type="button">Easy</button>
+          <button class="btn" id="shMed" type="button">Medium</button>
+          <button class="btn" id="shHard" type="button">Hard</button>
+        </div>
+        <p class="hint">Shuffles a new puzzle with roughly 8, 16 or 24+ optimal moves.</p>
+        <form class="custom" id="customForm">
+          <input id="customIn" type="text" inputmode="numeric" autocomplete="off" placeholder="8 6 7 2 5 4 3 0 1" aria-label="Custom start state">
+          <button class="btn" type="submit">Load</button>
+        </form>
+        <p class="hint">Enter tiles row by row, using 0 for the blank.</p>
+      </section>
+      <section>
+        <h2>Solver</h2>
+        <label for="algo" class="hint">Algorithm</label>
+        <select id="algo">
+          <option value="bfs">Breadth-first search (uninformed)</option>
+          <option value="dfs">Depth-first search, depth limit 31 (uninformed)</option>
+          <option value="greedy">Greedy best-first, h₂ Manhattan</option>
+          <option value="astar1">A*, h₁ misplaced tiles</option>
+          <option value="astar2" selected>A*, h₂ Manhattan distance</option>
+        </select>
+        <div class="row3">
+          <button class="btn primary" id="solve" type="button">Solve</button>
+          <button class="btn" id="hint" type="button">Hint</button>
+          <button class="btn" id="reset" type="button">Restart</button>
+        </div>
+      </section>
+      <section>
+        <h2>Last search</h2>
+        <div class="stats">
+          <div><strong id="sLen">–</strong><span>solution length (moves)</span></div>
+          <div><strong id="sExp">–</strong><span>nodes expanded</span></div>
+          <div><strong id="sFront">–</strong><span>largest frontier</span></div>
+          <div><strong id="sTime">–</strong><span>search time</span></div>
+        </div>
+      </section>
+    </aside>
+  </div>
+
+  <div class="lower">
+    <div>
+      <div class="cmp-head">
+        <h2>Algorithm comparison</h2>
+        <button class="btn" id="compare" type="button">Compare on this puzzle</button>
+      </div>
+      <div class="tablewrap">
+        <table>
+          <thead><tr><th>Algorithm</th><th class="num">Moves</th><th>Optimal</th><th>Nodes expanded</th><th class="num">Largest frontier</th><th class="num">Time</th></tr></thead>
+          <tbody id="cmpBody"><tr><td colspan="6" style="color:var(--muted);white-space:normal">Run the comparison to fill this table. A Hard puzzle shows the biggest gap between blind search and A*.</td></tr></tbody>
+        </table>
+      </div>
+      <p class="note">An expanded node is a board the algorithm took off its frontier and generated moves from. DFS stops after 400,000 expansions. The bar length uses a log scale so all five rows stay readable.</p>
+    </div>
+
+    <div class="theory">
+      <div>
+        <h3>State space</h3>
+        <p>A state is one arrangement of tiles 1–8 and the blank. Each action slides a tile into the blank, so every state has 2, 3 or 4 successors, and each move costs 1.</p>
+        <p>Of the 9! = 362,880 arrangements, only 181,440 can reach the goal. A board is solvable exactly when the number of inversions among tiles 1–8 is even. The hardest puzzles need 31 moves.</p>
+      </div>
+      <div>
+        <h3>Heuristics</h3>
+        <p><code>h₁</code> counts tiles out of place. <code>h₂</code> adds up how many rows and columns each tile is from its goal square.</p>
+        <p>Both are <b>admissible</b> because they never overestimate the moves left, so A* with either one finds an optimal solution. <code>h₂ ≥ h₁</code> on every board, so h₂ <b>dominates</b> and A* needs to expand fewer nodes.</p>
+      </div>
+      <div>
+        <h3>The algorithms</h3>
+        <p><b>BFS</b> finds the shortest path but explores level by level. <b>DFS</b> uses little memory but returns long, wasteful paths. <b>Greedy</b> follows h(n) alone: it's fast but not optimal.</p>
+        <p><b>A*</b> orders the frontier by <code>f(n) = g(n) + h(n)</code>, the moves made so far plus the estimate of moves left.</p>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+(() => {
+  const GOAL = "123456780";
+  const DFS_LIMIT = 31, DFS_CAP = 400000;
+  const NAMES = { bfs: "Breadth-first search", dfs: "Depth-first (limit 31)", greedy: "Greedy best-first (h₂)", astar1: "A* with h₁ misplaced", astar2: "A* with h₂ Manhattan" };
+  const $ = (id) => document.getElementById(id);
+  const fmt = (x) => x.toLocaleString("en-US");
+  const fmtMs = (ms) => (ms < 10 ? ms.toFixed(2) : ms < 1000 ? ms.toFixed(1) : fmt(Math.round(ms))) + " ms";
+
+  // ---------- Puzzle model ----------
+  const DIRS = [["U", -3], ["D", 3], ["L", -1], ["R", 1]];
+  function neighbors(s) {
+    const b = s.indexOf("0"), out = [];
+    for (const [d, off] of DIRS) {
+      if (d === "L" && b % 3 === 0) continue;
+      if (d === "R" && b % 3 === 2) continue;
+      const t = b + off;
+      if (t < 0 || t > 8) continue;
+      const a = s.split("");
+      a[b] = a[t]; a[t] = "0";
+      out.push([a.join(""), d]);
+    }
+    return out;
+  }
+  const h1 = (s) => { let k = 0; for (let i = 0; i < 9; i++) if (s[i] !== "0" && s[i] !== GOAL[i]) k++; return k; };
+  const h2 = (s) => {
+    let d = 0;
+    for (let i = 0; i < 9; i++) {
+      const v = +s[i]; if (!v) continue;
+      const g = v - 1;
+      d += Math.abs(((i / 3) | 0) - ((g / 3) | 0)) + Math.abs((i % 3) - (g % 3));
+    }
+    return d;
+  };
+  function solvable(s) {
+    const t = s.replace("0", "");
+    let inv = 0;
+    for (let i = 0; i < 8; i++) for (let j = i + 1; j < 8; j++) if (t[i] > t[j]) inv++;
+    return inv % 2 === 0;
+  }
+
+  // ---------- Search ----------
+  class Heap {
+    constructor(less) { this.a = []; this.less = less; }
+    get size() { return this.a.length; }
+    push(x) { const a = this.a; a.push(x); let i = a.length - 1; while (i > 0) { const p = (i - 1) >> 1; if (!this.less(a[i], a[p])) break; [a[i], a[p]] = [a[p], a[i]]; i = p; } }
+    pop() {
+      const a = this.a, top = a[0], last = a.pop();
+      if (a.length) {
+        a[0] = last; let i = 0;
+        for (;;) {
+          const l = 2 * i + 1, r = l + 1; let m = i;
+          if (l < a.length && this.less(a[l], a[m])) m = l;
+          if (r < a.length && this.less(a[r], a[m])) m = r;
+          if (m === i) break;
+          [a[i], a[m]] = [a[m], a[i]]; i = m;
+        }
+      }
+      return top;
+    }
+  }
+
+  function rebuild(parent, end) {
+    const path = [end], moves = [];
+    let s = end;
+    while (parent.get(s)) { const [p, d] = parent.get(s); moves.push(d); path.push(p); s = p; }
+    return { path: path.reverse(), moves: moves.reverse() };
+  }
+
+  function bfs(start) {
+    const parent = new Map([[start, null]]);
+    const q = [start]; let head = 0, expanded = 0, maxF = 1;
+    while (head < q.length) {
+      const s = q[head++];
+      if (s === GOAL) return { ...rebuild(parent, s), expanded, maxF };
+      expanded++;
+      for (const [n, d] of neighbors(s)) if (!parent.has(n)) { parent.set(n, [s, d]); q.push(n); }
+      maxF = Math.max(maxF, q.length - head);
+    }
+    return { expanded, maxF };
+  }
+
+  function dfs(start) {
+    const best = new Map([[start, 0]]);
+    const stack = [[start, 0, null, null]];
+    const parent = new Map([[start, null]]);
+    let expanded = 0, maxF = 1;
+    while (stack.length) {
+      const [s, depth, p, d] = stack.pop();
+      if (p !== null) { if (best.has(s) && best.get(s) < depth) continue; parent.set(s, [p, d]); }
+      if (s === GOAL) return { ...rebuild(parent, s), expanded, maxF };
+      if (depth >= DFS_LIMIT) continue;
+      if (++expanded > DFS_CAP) return { expanded: DFS_CAP, maxF, gaveUp: true };
+      const ns = neighbors(s).reverse();
+      for (const [n, dd] of ns) {
+        if (best.has(n) && best.get(n) <= depth + 1) continue;
+        best.set(n, depth + 1);
+        stack.push([n, depth + 1, s, dd]);
+      }
+      maxF = Math.max(maxF, stack.length);
+    }
+    return { expanded, maxF };
+  }
+
+  // Best-first search; A* when useG is true, greedy otherwise.
+  function bestFirst(start, h, useG) {
+    const g = new Map([[start, 0]]), parent = new Map([[start, null]]), closed = new Set();
+    let tie = 0;
+    const open = new Heap((x, y) => x.f !== y.f ? x.f < y.f : x.h !== y.h ? x.h < y.h : x.t > y.t);
+    const h0 = h(start);
+    open.push({ s: start, f: h0, h: h0, t: tie++ });
+    let expanded = 0, maxF = 1;
+    while (open.size) {
+      const { s } = open.pop();
+      if (closed.has(s)) continue;
+      if (s === GOAL) return { ...rebuild(parent, s), expanded, maxF };
+      closed.add(s); expanded++;
+      const gs = g.get(s);
+      for (const [n, d] of neighbors(s)) {
+        if (closed.has(n)) continue;
+        const gn = gs + 1;
+        if (g.has(n) && g.get(n) <= gn) continue;
+        g.set(n, gn); parent.set(n, [s, d]);
+        const hn = h(n);
+        open.push({ s: n, f: useG ? gn + hn : hn, h: hn, t: tie++ });
+      }
+      maxF = Math.max(maxF, open.size);
+    }
+    return { expanded, maxF };
+  }
+
+  const SOLVERS = {
+    bfs, dfs,
+    greedy: (s) => bestFirst(s, h2, false),
+    astar1: (s) => bestFirst(s, h1, true),
+    astar2: (s) => bestFirst(s, h2, true)
+  };
+  function run(algo, s) {
+    const t0 = performance.now();
+    const r = SOLVERS[algo](s);
+    r.ms = performance.now() - t0;
+    return r;
+  }
+  const optimal = (s) => bestFirst(s, h2, true).moves.length;
+
+  // ---------- State ----------
+  const S = {
+    start: "813402765", board: "813402765", userMoves: 0,
+    path: null, moves: null, idx: 0, playing: false, timer: null, msg: "", kind: ""
+  };
+
+  // ---------- Board ----------
+  const grid = $("grid");
+  const tiles = {};
+  for (let v = 1; v <= 8; v++) {
+    const b = document.createElement("button");
+    b.type = "button"; b.className = "tile";
+    b.innerHTML = `${v}<span class="pip"></span>`;
+    b.addEventListener("click", () => clickTile(v));
+    grid.appendChild(b);
+    tiles[v] = b;
+  }
+
+  function placeTiles() {
+    const s = S.board, blank = s.indexOf("0");
+    for (let i = 0; i < 9; i++) {
+      const v = +s[i]; if (!v) continue;
+      const el = tiles[v], r = (i / 3) | 0, c = i % 3;
+      el.style.transform = `translate(calc(${c} * (100% + var(--gap))), calc(${r} * (100% + var(--gap))))`;
+      el.classList.toggle("home", GOAL[i] === s[i]);
+      const adj = Math.abs(i - blank) === 3 || (Math.abs(i - blank) === 1 && ((i / 3) | 0) === ((blank / 3) | 0));
+      el.classList.toggle("movable", adj && !S.playing);
+      el.setAttribute("aria-label", `Tile ${v}, row ${r + 1}, column ${c + 1}${adj ? ", can slide" : ""}`);
+    }
+  }
+
+  function render() {
+    placeTiles();
+    const s = S.board;
+    $("rG").textContent = S.path ? S.idx : S.userMoves;
+    $("rH1").textContent = h1(s);
+    $("rH2").textContent = h2(s);
+    $("rOpt").textContent = s === GOAL ? "0" : fmt(optimal(s));
+    const st = $("status");
+    st.textContent = S.msg || (s === GOAL ? "Solved." : "Click a tile next to the blank, or use the arrow keys.");
+    st.className = "status" + (S.kind ? " " + S.kind : "");
+
+    const mv = $("moves");
+    if (S.moves) {
+      mv.innerHTML = S.moves.length
+        ? S.moves.map((d, i) => `<span class="${i < S.idx - 1 ? "done" : i === S.idx - 1 ? "cur" : ""}">${d}</span>`).join("")
+        : `<span class="none">Already solved, no moves needed.</span>`;
+    } else {
+      mv.innerHTML = `<span class="none">Solve to see the move list. Letters show which way the blank moves.</span>`;
+    }
+    const has = !!S.path;
+    $("pFirst").disabled = !has || S.idx === 0;
+    $("pPrev").disabled = !has || S.idx === 0;
+    $("pNext").disabled = !has || S.idx >= S.path.length - 1;
+    $("pPlay").disabled = !has || (S.idx >= S.path.length - 1 && !S.playing);
+    $("pPlay").textContent = S.playing ? "⏸ Pause" : "▶ Play";
+  }
+
+  // ---------- Interaction ----------
+  function clearSolution() { stopPlay(); S.path = null; S.moves = null; S.idx = 0; }
+
+  function setStart(s, msg) {
+    clearSolution();
+    S.start = s; S.board = s; S.userMoves = 0;
+    S.msg = msg || ""; S.kind = "";
+    ["sLen", "sExp", "sFront", "sTime"].forEach((id) => ($(id).textContent = "–"));
+    render();
+  }
+
+  function slide(target) {
+    if (S.playing) return;
+    const blank = S.board.indexOf("0");
+    const n = neighbors(S.board).find(([ns]) => ns.indexOf("0") === target);
+    if (!n) return;
+    if (S.path) clearSolution();
+    S.board = n[0]; S.userMoves++;
+    if (S.board === GOAL) {
+      const best = optimal(S.start);
+      S.msg = `Solved in ${S.userMoves} moves. The optimal solution from this start takes ${best}.`;
+      S.kind = "ok";
+    } else { S.msg = ""; S.kind = ""; }
+    render();
+  }
+
+  function clickTile(v) { slide(S.board.indexOf(String(v))); }
+
+  document.addEventListener("keydown", (e) => {
+    if (e.target.closest("input, select, textarea")) return;
+    const b = S.board.indexOf("0");
+    // Arrow moves the tile in that direction, so the blank moves the opposite way.
+    const map = { ArrowUp: b + 3, ArrowDown: b - 3, ArrowLeft: b % 3 < 2 ? b + 1 : -1, ArrowRight: b % 3 > 0 ? b - 1 : -1 };
+    if (!(e.key in map)) return;
+    const t = map[e.key];
+    if (t >= 0 && t <= 8) { e.preventDefault(); slide(t); }
+  });
+
+  function shuffle(minOpt, maxOpt) {
+    for (let tries = 0; tries < 400; tries++) {
+      let s = GOAL, prev = null;
+      const steps = maxOpt >= 31 ? 400 : maxOpt * 3;
+      for (let i = 0; i < steps; i++) {
+        const ns = neighbors(s).filter(([n]) => n !== prev);
+        prev = s;
+        s = ns[Math.floor(Math.random() * ns.length)][0];
+      }
+      const o = optimal(s);
+      if (o >= minOpt && o <= maxOpt) return { s, o };
+    }
+    return null;
+  }
+
+  function newPuzzle(label, min, max) {
+    const r = shuffle(min, max);
+    if (r) setStart(r.s, `${label} puzzle loaded. The best solution takes ${r.o} moves.`);
+  }
+
+  $("shEasy").addEventListener("click", () => newPuzzle("Easy", 6, 10));
+  $("shMed").addEventListener("click", () => newPuzzle("Medium", 14, 18));
+  $("shHard").addEventListener("click", () => newPuzzle("Hard", 24, 31));
+
+  $("customForm").addEventListener("submit", (e) => {
+    e.preventDefault();
+    const digits = $("customIn").value.replace(/[^0-9]/g, "");
+    const ok = digits.length === 9 && [..."012345678"].every((d) => digits.includes(d));
+    if (!ok) { S.msg = "Enter each digit from 0 to 8 exactly once, for example 8 6 7 2 5 4 3 0 1."; S.kind = "bad"; render(); return; }
+    if (!solvable(digits)) { S.msg = "That board can't reach the goal: it has an odd number of inversions. Swap any two tiles (not the blank) to fix it."; S.kind = "bad"; render(); return; }
+    setStart(digits, `Custom puzzle loaded. The best solution takes ${optimal(digits)} moves.`);
+  });
+
+  function solve() {
+    const algo = $("algo").value;
+    S.msg = "Searching…"; S.kind = ""; render();
+    setTimeout(() => {
+      const from = S.board;
+      const r = run(algo, from);
+      $("sExp").textContent = fmt(r.expanded);
+      $("sFront").textContent = fmt(r.maxF);
+      $("sTime").textContent = fmtMs(r.ms);
+      if (!r.path) {
+        clearSolution();
+        $("sLen").textContent = "–";
+        S.msg = r.gaveUp
+          ? `DFS stopped after ${fmt(DFS_CAP)} expansions without reaching the goal. Try A*.`
+          : "No solution found within the depth limit.";
+        S.kind = "bad"; render(); return;
+      }
+      stopPlay();
+      S.start = from; S.userMoves = 0;
+      S.path = r.path; S.moves = r.moves; S.idx = 0; S.board = r.path[0];
+      $("sLen").textContent = fmt(r.moves.length);
+      const opt = optimal(from);
+      S.msg = `${NAMES[algo]} found a ${r.moves.length}-move solution${r.moves.length === opt ? " (optimal)" : `, ${r.moves.length - opt} more than the optimal ${opt}`}. Press Play to watch it.`;
+      S.kind = "ok";
+      render();
+    }, 20);
+  }
+
+  function goTo(i) {
+    S.idx = Math.max(0, Math.min(S.path.length - 1, i));
+    S.board = S.path[S.idx];
+    if (S.board === GOAL) { S.msg = `Goal reached in ${S.moves.length} moves.`; S.kind = "ok"; }
+    render();
+  }
+  function stopPlay() { S.playing = false; clearTimeout(S.timer); }
+  function tick() {
+    if (!S.playing) return;
+    if (S.idx >= S.path.length - 1) { stopPlay(); render(); return; }
+    goTo(S.idx + 1);
+    S.timer = setTimeout(tick, S.moves.length > 40 ? 160 : 380);
+  }
+  $("pPlay").addEventListener("click", () => {
+    if (S.playing) { stopPlay(); render(); return; }
+    S.playing = true; render(); S.timer = setTimeout(tick, 120);
+  });
+  $("pNext").addEventListener("click", () => { stopPlay(); goTo(S.idx + 1); });
+  $("pPrev").addEventListener("click", () => { stopPlay(); goTo(S.idx - 1); });
+  $("pFirst").addEventListener("click", () => { stopPlay(); goTo(0); });
+
+  $("solve").addEventListener("click", solve);
+  $("reset").addEventListener("click", () => setStart(S.start, "Back to the starting board."));
+  $("hint").addEventListener("click", () => {
+    if (S.board === GOAL) return;
+    const r = bestFirst(S.board, h2, true);
+    const next = r.path[1];
+    const tile = S.board[next.indexOf("0")];
+    S.msg = `Hint: slide tile ${tile}. That leaves ${r.moves.length - 1} moves with perfect play.`;
+    S.kind = ""; render();
+    const el = tiles[tile];
+    el.animate?.([{ filter: "brightness(1)" }, { filter: "brightness(1.35)" }, { filter: "brightness(1)" }], { duration: 700, iterations: 2 });
+  });
+
+  $("compare").addEventListener("click", () => {
+    const body = $("cmpBody");
+    body.innerHTML = `<tr><td colspan="6" style="color:var(--muted)">Running five searches…</td></tr>`;
+    setTimeout(() => {
+      const s = S.board;
+      const results = Object.keys(SOLVERS).map((a) => [a, run(a, s)]);
+      const opt = optimal(s);
+      const maxLog = Math.log10(Math.max(...results.map(([, r]) => r.expanded), 10) + 1);
+      body.innerHTML = results.map(([a, r]) => {
+        const len = r.moves ? r.moves.length : null;
+        const w = Math.max(4, (Math.log10(r.expanded + 1) / maxLog) * 120);
+        return `<tr><td>${NAMES[a]}</td><td class="num">${len === null ? "–" : len}</td>
+          <td>${len === null ? `<span class="no">gave up</span>` : len === opt ? `<span class="yes">yes</span>` : `<span class="no">no, +${len - opt}</span>`}</td>
+          <td><span class="bar" style="width:${w.toFixed(0)}px"></span>${fmt(r.expanded)}</td>
+          <td class="num">${fmt(r.maxF)}</td><td class="num">${fmtMs(r.ms)}</td></tr>`;
+      }).join("");
+    }, 20);
+  });
+
+  setStart("813402765", "Sample puzzle. Pick an algorithm and press Solve, or slide the tiles yourself.");
+})();
+</script>
